@@ -34,6 +34,7 @@
     <ClCompile Include="emubase\Floppy.cpp" />
     <ClCompile Include="KeyboardView.cpp" />
     <ClCompile Include="Main.cpp" />
+    <ClCompile Include="InstrHistoryView.cpp" />
     <ClCompile Include="MainWindow.cpp" />
     <ClCompile Include="MemoryView.cpp" />
     <ClCompile Include="ScreenView.cpp" />

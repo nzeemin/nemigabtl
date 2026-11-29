@@ -126,6 +126,9 @@ bool Emulator_LoadRomFile(LPCTSTR strFileName, uint8_t* buffer, uint32_t fileOff
     return true;
 }
 
+void CALLBACK Emulator_Instruction_Callback(const CProcessor* pProc, uint16_t address, uint16_t opcode);
+void CALLBACK Emulator_Interrupt_Callback(const CProcessor* pProc, uint16_t oldPc, uint16_t vector);
+
 bool Emulator_Init()
 {
     ASSERT(g_pBoard == nullptr);
@@ -151,7 +154,11 @@ bool Emulator_Init()
     g_pEmulatorRam = static_cast<uint8_t*>(::calloc(128 * 1024, 1));
     g_pEmulatorChangedRam = static_cast<uint8_t*>(::calloc(128 * 1024, 1));
 
+    g_pBoard->SetInstructionCallback(Emulator_Instruction_Callback);
+    g_pBoard->SetInterruptCallback(Emulator_Interrupt_Callback);
+
     g_pBoard->Reset();
+    Emulator_ClearHistory();
 
     if (m_okEmulatorSound)
     {
@@ -172,6 +179,8 @@ void Emulator_Done()
 
     CProcessor::Done();
 
+    g_pBoard->SetInstructionCallback(nullptr);
+    g_pBoard->SetInterruptCallback(nullptr);
     g_pBoard->SetSoundGenCallback(nullptr);
     SoundGen_Finalize();
 
@@ -238,6 +247,7 @@ bool Emulator_InitConfiguration(uint16_t configuration)
     g_nEmulatorConfiguration = configuration;
 
     g_pBoard->Reset();
+    Emulator_ClearHistory();
 
     m_nUptimeFrameCount = 0;
     m_dwEmulatorUptime = 0;
@@ -297,6 +307,7 @@ void Emulator_Reset()
     ASSERT(g_pBoard != nullptr);
 
     g_pBoard->Reset();
+    Emulator_ClearHistory();
 
     m_nUptimeFrameCount = 0;
     m_dwEmulatorUptime = 0;
@@ -608,24 +619,87 @@ void Emulator_SetParallel(bool parallelOnOff)
     m_okEmulatorParallel = parallelOnOff;
 }
 
-#if !defined(PRODUCT)
+// Instruction history: ring buffer filled by Emulator_Instruction_Callback and Emulator_Interrupt_Callback
+static InstructionRecord m_InstrHistory[INSTR_HISTORY_SIZE];
+static int m_InstrHistoryHead = 0;    // Index of the next record to write
+static int m_InstrHistoryLength = 0;  // Number of valid records
 
+int Emulator_GetHistoryLength()
+{
+    return m_InstrHistoryLength;
+}
+
+// Index 0 is the most recent record
+const InstructionRecord& Emulator_GetHistoryRecord(int index)
+{
+    ASSERT(index >= 0 && index < m_InstrHistoryLength);
+    return m_InstrHistory[(m_InstrHistoryHead - 1 - index) & (INSTR_HISTORY_SIZE - 1)];
+}
+
+void Emulator_ClearHistory()
+{
+    m_InstrHistoryHead = 0;
+    m_InstrHistoryLength = 0;
+}
+
+// Take the next slot of the history ring; the caller fills the record
+static InstructionRecord& Emulator_AddHistoryRecord()
+{
+    InstructionRecord& record = m_InstrHistory[m_InstrHistoryHead];
+    m_InstrHistoryHead = (m_InstrHistoryHead + 1) & (INSTR_HISTORY_SIZE - 1);
+    if (m_InstrHistoryLength < INSTR_HISTORY_SIZE)
+        m_InstrHistoryLength++;
+    return record;
+}
+
+// Short name of the interrupt vector
+LPCTSTR Emulator_GetInterruptName(uint16_t vector)
+{
+    switch (vector)
+    {
+    case 0160002: return _T("HALT");
+    case 0004: return _T("BUS");
+    case 0010: return _T("RSVD");
+    case 0014: return _T("BPT/TBIT");
+    case 0020: return _T("IOT");
+    case 0030: return _T("EMT");
+    case 0034: return _T("TRAP");
+    case 0100: return _T("EVNT");
+    default:   return _T("VIRQ");
+    }
+}
+
+// Called by the CPU before each instruction is executed; installed always, records history and writes trace
 void CALLBACK Emulator_Instruction_Callback(const CProcessor* pProc, uint16_t address, uint16_t opcode)
 {
-    uint32_t dwTrace = g_pBoard->GetTrace();
     bool okHaltMode = pProc->IsHaltMode();
 
+    // Instruction is at most 3 words long
     int addrtype = ADDRTYPE_RAM;
-    g_pBoard->GetWordView(address, okHaltMode, true, &addrtype);
-    if (!(addrtype == ADDRTYPE_RAM && (dwTrace & TRACE_CPURAM)) &&
-        !(addrtype == ADDRTYPE_ROM && (dwTrace & TRACE_CPUROM)))
-        return;
-
-    uint16_t memory[4];
+    uint16_t memory[3];
     memory[0] = opcode;
     memory[1] = g_pBoard->GetWordView(address + 1 * 2, okHaltMode, true, &addrtype);
     memory[2] = g_pBoard->GetWordView(address + 2 * 2, okHaltMode, true, &addrtype);
-    memory[3] = g_pBoard->GetWordView(address + 3 * 2, okHaltMode, true, &addrtype);
+
+    // Put the instruction into the history ring
+    InstructionRecord& record = Emulator_AddHistoryRecord();
+    record.pc = address;
+    record.words[0] = memory[0];
+    record.words[1] = memory[1];
+    record.words[2] = memory[2];
+    record.psw = pProc->GetPSW();
+    record.interrupt = false;
+
+#if !defined(PRODUCT)
+    uint32_t dwTrace = g_pBoard->GetTrace();
+    if ((dwTrace & TRACE_CPU) == 0)
+        return;
+
+    int instrtype = ADDRTYPE_RAM;  // Address type of the instruction itself
+    g_pBoard->GetWordView(address, okHaltMode, true, &instrtype);
+    if (!(instrtype == ADDRTYPE_RAM && (dwTrace & TRACE_CPURAM)) &&
+        !(instrtype == ADDRTYPE_ROM && (dwTrace & TRACE_CPUROM)))
+        return;
 
     TCHAR bufaddr[7];
     PrintOctalValue(bufaddr, address);
@@ -637,14 +711,27 @@ void CALLBACK Emulator_Instruction_Callback(const CProcessor* pProc, uint16_t ad
     _sntprintf(buffer, sizeof(buffer) / sizeof(TCHAR) - 1, _T("%s: %s\t%s\r\n"), bufaddr, instr, args);
 
     DebugLog(buffer);
+#endif // !PRODUCT
 }
+
+// Called by the CPU when an interrupt has been taken, the new PC/PSW are already loaded;
+// installed always, records history; the trace line is written by the processor itself
+void CALLBACK Emulator_Interrupt_Callback(const CProcessor* pProc, uint16_t oldPc, uint16_t vector)
+{
+    InstructionRecord& record = Emulator_AddHistoryRecord();
+    record.pc = oldPc;
+    record.words[0] = vector;
+    record.words[1] = pProc->GetPC();
+    record.words[2] = pProc->GetPSW();
+    record.psw = pProc->GetPSW();
+    record.interrupt = true;
+}
+
+#if !defined(PRODUCT)
 
 void Emulator_SetTrace(uint32_t dwTrace)
 {
     g_pBoard->SetTrace(dwTrace);
-
-    bool okInstructionTrace = (dwTrace & TRACE_CPU) != 0;
-    g_pBoard->SetInstructionCallback(okInstructionTrace ? Emulator_Instruction_Callback : nullptr);
 }
 
 #endif // !PRODUCT
@@ -1008,6 +1095,7 @@ bool Emulator_LoadImage(LPCTSTR sFilePath)
 
     // Restore emulator state from the image
     g_pBoard->LoadFromImage(pImage);
+    Emulator_ClearHistory();
 
     m_dwEmulatorUptime = *(uint32_t*)(pImage + 16);
     g_wEmulatorCpuPC = g_pBoard->GetCPU()->GetPC();

@@ -42,7 +42,9 @@ BOOL MainWindow_InitStatusbar();
 void MainWindow_ShowHideDebug();
 void MainWindow_ShowHideToolbar();
 void MainWindow_ShowHideKeyboard();
+void MainWindow_AdjustWindowLayout();
 void MainWindow_ShowHideMemoryMap();
+void MainWindow_ShowHideInstrHistory();
 void MainWindow_AdjustWindowSize();
 
 void MainWindow_SetToolbarImage(int commandId, int imageIndex);
@@ -164,6 +166,8 @@ void Settings_SetKeyboard(BOOL flag);
 BOOL Settings_GetKeyboard();
 void Settings_SetMemoryMap(BOOL flag);
 BOOL Settings_GetMemoryMap();
+void Settings_SetInstrHistory(BOOL flag);
+BOOL Settings_GetInstrHistory();
 WORD Settings_GetSpriteAddress();
 void Settings_SetSpriteAddress(WORD value);
 WORD Settings_GetSpriteWidth();

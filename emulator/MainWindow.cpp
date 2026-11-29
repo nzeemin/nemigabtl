@@ -105,6 +105,7 @@ void MainWindow_RegisterClass()
     MemoryView_RegisterClass();
     DebugView_RegisterClass();
     MemoryMapView_RegisterClass();
+    InstrHistoryView_RegisterClass();
     //SpriteView_RegisterClass();
     DisasmView_RegisterClass();
     ConsoleView_RegisterClass();
@@ -532,12 +533,20 @@ void MainWindow_AdjustWindowLayout()
         int cxDebug = rc.right - cxScreen - 4;
         int cyDebug = rcDebug.bottom - rcDebug.top;
 
-        int yMemory = 528;
+        // Disasm keeps its current height, which the splitter changes; Memory takes the rest
+        const int cyMinView = 64;
+        int yDisasm = cyDebug + 4;
+        RECT rcDisasm;  GetWindowRect(g_hwndDisasm, &rcDisasm);
+        int cyDisasm = rcDisasm.bottom - rcDisasm.top;
+        if (cyDisasm > rc.bottom - yDisasm - 4 - cyMinView)
+            cyDisasm = rc.bottom - yDisasm - 4 - cyMinView;
+        if (cyDisasm < cyMinView)
+            cyDisasm = cyMinView;
+
+        int yMemory = yDisasm + cyDisasm + 4;
         int cxMemory = rc.right - cxScreen - 4;
         int cyMemory = rc.bottom - yMemory;
 
-        int yDisasm = cyDebug + 4;
-        int cyDisasm = yMemory - yDisasm - 4;
         int cxDisasm = cxDebug;
 
         if (Settings_GetMemoryMap())
@@ -551,6 +560,21 @@ void MainWindow_AdjustWindowLayout()
             cxDebug -= cxMemoryMap + 4;
             cxDisasm -= cxMemoryMap + 4;
             //yMemory = cyMemoryMap + 4;
+        }
+
+        // Row of views: Disasm, then Instr History (if shown); with History shown, Disasm has limited width
+        bool okHistory = Settings_GetInstrHistory() && g_hwndInstrHistory != INVALID_HANDLE_VALUE;
+        if (okHistory)
+        {
+            int cxDisasmMax = DisasmView_GetWidth();
+            if (cxDisasm > cxDisasmMax)
+                cxDisasm = cxDisasmMax;
+            int cxHistory = InstrHistoryView_GetWidth();
+            if (cxHistory > cxDebug - cxDisasm - 4)
+                cxHistory = cxDebug - cxDisasm - 4;
+            if (cxHistory < 0)
+                cxHistory = 0;
+            SetWindowPos(g_hwndInstrHistory, NULL, cxScreen + 4 + cxDisasm + 4, yDisasm, cxHistory, cyDisasm, SWP_NOZORDER);
         }
 
         SetWindowPos(g_hwndDebug, NULL, cxScreen + 4, 0, cxDebug, cyDebug, SWP_NOZORDER);
@@ -580,6 +604,8 @@ void MainWindow_ShowHideDebug()
             DestroyWindow(g_hwndDebug);
         if (g_hwndDisasm != INVALID_HANDLE_VALUE)
             DestroyWindow(g_hwndDisasm);
+        if (g_hwndInstrHistory != INVALID_HANDLE_VALUE)
+            DestroyWindow(g_hwndInstrHistory);
         if (g_hwndMemory != INVALID_HANDLE_VALUE)
             DestroyWindow(g_hwndMemory);
         if (g_hwndMemoryMap != INVALID_HANDLE_VALUE)
@@ -603,7 +629,7 @@ void MainWindow_ShowHideDebug()
         int cxDebugWidth = rc.right - xDebugLeft - 4;
         int cyDebugHeight = 218;
         int yDisasmTop = 4 + cyDebugHeight + 4;
-        int cyDisasmHeight = 328;
+        int cyDisasmHeight = 302;  // The layout keeps the Disasm height, so this is its initial height
         int yMemoryTop = cyDebugHeight + 4 + cyDisasmHeight + 8;
         int cyMemoryHeight = rc.bottom - cyStatus - yMemoryTop - 4;
 
@@ -614,6 +640,8 @@ void MainWindow_ShowHideDebug()
             DebugView_Create(g_hwnd, xDebugLeft, 4, cxDebugWidth, cyDebugHeight);
         if (g_hwndDisasm == INVALID_HANDLE_VALUE)
             DisasmView_Create(g_hwnd, xDebugLeft, yDisasmTop, cxDebugWidth, cyDisasmHeight);
+        if (g_hwndInstrHistory == INVALID_HANDLE_VALUE && Settings_GetInstrHistory())
+            InstrHistoryView_Create(g_hwnd, xDebugLeft, yDisasmTop, cxDebugWidth, cyDisasmHeight);
         if (g_hwndMemory == INVALID_HANDLE_VALUE)
             MemoryView_Create(g_hwnd, xDebugLeft, yMemoryTop, cxDebugWidth, cyMemoryHeight);
         if (g_hwndMemoryMap == INVALID_HANDLE_VALUE && Settings_GetMemoryMap())
@@ -679,6 +707,27 @@ void MainWindow_ShowHideMemoryMap()
     {
         if (g_hwndMemoryMap == INVALID_HANDLE_VALUE)
             MemoryMapView_Create(g_hwnd, 0, 0);
+    }
+
+    MainWindow_AdjustWindowLayout();
+    MainWindow_UpdateMenu();
+}
+
+void MainWindow_ShowHideInstrHistory()
+{
+    if (!Settings_GetInstrHistory())
+    {
+        if (g_hwndInstrHistory != INVALID_HANDLE_VALUE)
+        {
+            ::DestroyWindow(g_hwndInstrHistory);
+            g_hwndInstrHistory = (HWND)INVALID_HANDLE_VALUE;
+        }
+    }
+    else if (Settings_GetDebug())
+    {
+        // The position and size will be set by MainWindow_AdjustWindowLayout()
+        if (g_hwndInstrHistory == INVALID_HANDLE_VALUE)
+            InstrHistoryView_Create(g_hwnd, 0, 0, 0, 0);
     }
 
     MainWindow_AdjustWindowLayout();
@@ -783,6 +832,8 @@ void MainWindow_UpdateMenu()
     CheckMenuItem(hMenu, ID_VIEW_DEBUG, (okDebug ? MF_CHECKED : MF_UNCHECKED));
     EnableMenuItem(hMenu, ID_VIEW_MEMORYMAP, (okDebug ? MF_ENABLED : MF_DISABLED));
     CheckMenuItem(hMenu, ID_VIEW_MEMORYMAP, (okDebug && Settings_GetMemoryMap() ? MF_CHECKED : MF_UNCHECKED));
+    EnableMenuItem(hMenu, ID_VIEW_INSTRHISTORY, (okDebug ? MF_ENABLED : MF_DISABLED));
+    CheckMenuItem(hMenu, ID_VIEW_INSTRHISTORY, (okDebug && Settings_GetInstrHistory() ? MF_CHECKED : MF_UNCHECKED));
     EnableMenuItem(hMenu, ID_DEBUG_SPRITES, (okDebug ? MF_ENABLED : MF_DISABLED));
     EnableMenuItem(hMenu, ID_DEBUG_STEPINTO, (okDebug ? MF_ENABLED : MF_DISABLED));
     EnableMenuItem(hMenu, ID_DEBUG_STEPOVER, (okDebug ? MF_ENABLED : MF_DISABLED));
@@ -909,6 +960,13 @@ bool MainWindow_DoCommand(int commandId)
         break;
     case ID_VIEW_MEMORYMAP:
         MainWindow_DoDebugMemoryMap();
+        break;
+    case ID_VIEW_INSTRHISTORY:
+        if (Settings_GetDebug())
+        {
+            Settings_SetInstrHistory(!Settings_GetInstrHistory());
+            MainWindow_ShowHideInstrHistory();
+        }
         break;
     case ID_DEBUG_STEPINTO:
         if (!g_okEmulatorRunning && Settings_GetDebug())
@@ -1273,6 +1331,7 @@ void MainWindow_UpdateAllViews()
     Emulator_OnUpdate();
     DebugView_OnUpdate();
     DisasmView_OnUpdate();
+    InstrHistoryView_OnUpdate();
 
     // Update screen
     InvalidateRect(g_hwndScreen, NULL, TRUE);
@@ -1282,6 +1341,8 @@ void MainWindow_UpdateAllViews()
         InvalidateRect(g_hwndDebug, NULL, TRUE);
     if (g_hwndDisasm != NULL)
         InvalidateRect(g_hwndDisasm, NULL, TRUE);
+    if (g_hwndInstrHistory != NULL)
+        InvalidateRect(g_hwndInstrHistory, NULL, TRUE);
     if (g_hwndMemory != NULL)
         InvalidateRect(g_hwndMemory, NULL, TRUE);
     if (g_hwndMemoryMap != NULL)
