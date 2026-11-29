@@ -73,6 +73,8 @@ protected:  // Interrupt processing
 
 protected:
     CMotherboard* m_pBoard;
+    INSTRUCTIONCALLBACK m_pInstructionCallback;  // Called before each instruction, nullptr = off
+    INTERRUPTCALLBACK m_pInterruptCallback;      // Called when an interrupt is taken, nullptr = off
 
 public:  // Register control
     uint16_t    GetPSW() const { return m_psw; }
@@ -113,6 +115,8 @@ public:  // Processor control
     void        TickEVNT();  // EVNT signal
     void        InterruptVIRQ(int que, uint16_t interrupt);  // External interrupt via VIRQ signal
     void        Execute();   // Execute one instruction - for debugger only
+    void        SetInstructionCallback(INSTRUCTIONCALLBACK callback) { m_pInstructionCallback = callback; }
+    void        SetInterruptCallback(INTERRUPTCALLBACK callback) { m_pInterruptCallback = callback; }
 
 public:  // Saving/loading emulator status (pImage addresses up to 32 bytes)
     void        SaveToImage(uint8_t* pImage);

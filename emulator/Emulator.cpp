@@ -608,6 +608,47 @@ void Emulator_SetParallel(bool parallelOnOff)
     m_okEmulatorParallel = parallelOnOff;
 }
 
+#if !defined(PRODUCT)
+
+void CALLBACK Emulator_Instruction_Callback(const CProcessor* pProc, uint16_t address, uint16_t opcode)
+{
+    uint32_t dwTrace = g_pBoard->GetTrace();
+    bool okHaltMode = pProc->IsHaltMode();
+
+    int addrtype = ADDRTYPE_RAM;
+    g_pBoard->GetWordView(address, okHaltMode, true, &addrtype);
+    if (!(addrtype == ADDRTYPE_RAM && (dwTrace & TRACE_CPURAM)) &&
+        !(addrtype == ADDRTYPE_ROM && (dwTrace & TRACE_CPUROM)))
+        return;
+
+    uint16_t memory[4];
+    memory[0] = opcode;
+    memory[1] = g_pBoard->GetWordView(address + 1 * 2, okHaltMode, true, &addrtype);
+    memory[2] = g_pBoard->GetWordView(address + 2 * 2, okHaltMode, true, &addrtype);
+    memory[3] = g_pBoard->GetWordView(address + 3 * 2, okHaltMode, true, &addrtype);
+
+    TCHAR bufaddr[7];
+    PrintOctalValue(bufaddr, address);
+
+    TCHAR instr[8];
+    TCHAR args[32];
+    DisassembleInstruction(memory, address, instr, args);
+    TCHAR buffer[64];
+    _sntprintf(buffer, sizeof(buffer) / sizeof(TCHAR) - 1, _T("%s: %s\t%s\r\n"), bufaddr, instr, args);
+
+    DebugLog(buffer);
+}
+
+void Emulator_SetTrace(uint32_t dwTrace)
+{
+    g_pBoard->SetTrace(dwTrace);
+
+    bool okInstructionTrace = (dwTrace & TRACE_CPU) != 0;
+    g_pBoard->SetInstructionCallback(okInstructionTrace ? Emulator_Instruction_Callback : nullptr);
+}
+
+#endif // !PRODUCT
+
 bool Emulator_SystemFrame()
 {
     g_pBoard->SetCPUBreakpoints(m_wEmulatorCPUBpsCount > 0 ? m_EmulatorCPUBps : nullptr);

@@ -75,6 +75,17 @@ typedef bool (CALLBACK* SERIALOUTCALLBACK)(uint8_t byte);
 //   result     TRUE means OK, FALSE means we have an error
 typedef bool (CALLBACK* PARALLELOUTCALLBACK)(uint8_t byte);
 
+// Instruction callback -- called by CPU right before an instruction is executed
+//   address    Address of the instruction, PC value before the fetch
+//   opcode     First word of the instruction as fetched
+typedef void (CALLBACK* INSTRUCTIONCALLBACK)(const CProcessor* pProc, uint16_t address, uint16_t opcode);
+
+// Interrupt callback -- called by CPU when an interrupt or trap has been taken
+//   pProc      Processor that took the interrupt; GetPC()/GetPSW() are the handler address and PSW
+//   oldPc      PC where the interrupt appeared
+//   vector     Interrupt vector address (HALT interrupts: 0160002 style, as taken)
+typedef void (CALLBACK* INTERRUPTCALLBACK)(const CProcessor* pProc, uint16_t oldPc, uint16_t vector);
+
 class CFloppyController;
 
 //////////////////////////////////////////////////////////////////////
@@ -110,6 +121,8 @@ public:  // Debug
     void        SetCPUBreakpoints(const uint16_t* bps) { m_CPUbps = bps; } // Set CPU breakpoint list
     uint32_t    GetTrace() const { return m_dwTrace; }
     void        SetTrace(uint32_t dwTrace);
+    void        SetInstructionCallback(INSTRUCTIONCALLBACK callback);  // nullptr to remove
+    void        SetInterruptCallback(INTERRUPTCALLBACK callback);      // nullptr to remove
 public:  // System control
     void        SetConfiguration(uint16_t conf);
     uint16_t    GetConfiguration() const { return m_Configuration; }

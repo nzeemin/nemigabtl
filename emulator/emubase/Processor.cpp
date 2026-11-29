@@ -198,6 +198,8 @@ CProcessor::CProcessor(CMotherboard* pBoard)
 {
     ASSERT(pBoard != nullptr);
     m_pBoard = pBoard;
+    m_pInstructionCallback = nullptr;
+    m_pInterruptCallback = nullptr;
     ::memset(m_R, 0, sizeof(m_R));
     m_psw = 0340;
     m_okStopped = true;
@@ -384,6 +386,7 @@ bool CProcessor::InterruptProcessing()
                 intrVector |= selVector;
 
                 uint16_t oldpsw = m_psw;
+                uint16_t oldPc = GetPC();
 
                 // Save PC/PSW to stack
                 SetSP(GetSP() - 2);
@@ -393,6 +396,8 @@ bool CProcessor::InterruptProcessing()
 
                 SetPC(GetWord(intrVector));
                 m_psw = (GetWord(intrVector + 2) & 0377) | PSW_HALT;
+                if (m_pInterruptCallback != nullptr)
+                    m_pInterruptCallback(this, oldPc, intrVector);
 #if !defined(PRODUCT)
                 if (m_pBoard->GetTrace() & TRACE_CPUINT)
                 {
@@ -412,6 +417,7 @@ bool CProcessor::InterruptProcessing()
             else  // USER mode interrupt
             {
                 uint16_t oldpsw = m_psw;
+                uint16_t oldPc = GetPC();
 
                 // Save PC/PSW to stack
                 SetSP(GetSP() - 2);
@@ -421,6 +427,8 @@ bool CProcessor::InterruptProcessing()
 
                 SetPC(GetWord(intrVector));
                 m_psw = GetWord(intrVector + 2) & 0377;
+                if (m_pInterruptCallback != nullptr)
+                    m_pInterruptCallback(this, oldPc, intrVector);
 
                 if (m_pBoard->GetTrace() & TRACE_CPUINT)
                 {
@@ -497,8 +505,8 @@ void CProcessor::FetchInstruction()
 
 void CProcessor::TranslateInstruction()
 {
-    //if (m_okTrace)
-    //    TraceInstruction(this, m_instructionpc);
+    if (m_pInstructionCallback != nullptr)
+        m_pInstructionCallback(this, m_instructionpc, m_instruction);
 
     // Prepare values to help decode the command
     m_regdest  = GetDigit(m_instruction, 0);
